@@ -1,0 +1,39 @@
+# Secrets / local config - NEVER commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Foundation install / probe logs (may contain credentials)
+*.log
+install_*.log
+probe_output.log
+om_logs/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# CF / build artifacts
+.cf/
+target/
+*.tar.gz
