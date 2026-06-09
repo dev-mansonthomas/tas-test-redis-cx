@@ -4,10 +4,13 @@
 .gitignore
 Dockerfile
 README.md
+INSTALL.md
 deploy.sh
 pytest.ini
 requirements-dev.txt
 tests/
+scripts/
+dist/
 __pycache__/
 *.pyc
 *.pyo

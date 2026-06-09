@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>memtier_benchmark — Cluster A</title>
+  <style>
+    body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+           max-width: 1100px; margin: 1.5rem auto; padding: 0 1rem;
+           background:#0e1116; color:#e6edf3; }
+    h1 { margin-top: 0; }
+    .target { background:#161b22; padding:.6rem .9rem; border-radius:6px;
+              border:1px solid #30363d; font-size:.9rem; }
+    fieldset { border:1px solid #30363d; border-radius:6px; padding:1rem;
+               margin:1rem 0; background:#161b22; }
+    legend { padding: 0 .5rem; color:#7d8590; }
+    label { display:block; margin:.4rem 0 .2rem; color:#7d8590; font-size:.85rem; }
+    input[type=text], input[type=number], select, textarea {
+      width:100%; box-sizing:border-box; padding:.45rem .6rem; background:#0d1117;
+      color:#e6edf3; border:1px solid #30363d; border-radius:4px;
+      font-family:inherit; font-size:.9rem; }
+    textarea { min-height: 70px; }
+    button { background:#238636; color:white; border:0; padding:.6rem 1.2rem;
+             border-radius:6px; cursor:pointer; font-weight:600; }
+    button:disabled { background:#30363d; cursor:not-allowed; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+            gap:.5rem 1rem; }
+    pre { background:#0d1117; border:1px solid #30363d; border-radius:6px;
+          padding:.8rem; overflow:auto; max-height:60vh; font-size:.82rem; }
+    .summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr));
+               gap:.5rem; margin:.5rem 0; }
+    .summary div { background:#0d1117; border:1px solid #30363d; border-radius:6px;
+                   padding:.5rem .7rem; }
+    .summary b { display:block; color:#7d8590; font-weight:400; font-size:.75rem; }
+    .status-success { color:#3fb950; } .status-failure { color:#f85149; }
+    .status-timeout { color:#d29922; } .status-error  { color:#f85149; }
+    .muted { color:#7d8590; font-size:.85rem; }
+  </style>
+</head>
+<body>
+  <h1>memtier_benchmark</h1>
+  <div class="target">
+    Target (Cluster A binding): <b>{{ target.host or "(unbound)" }}</b>:{{ target.port or "?" }}
+    &nbsp;|&nbsp; TLS: {{ "yes" if target.tls else "no" }}
+    &nbsp;|&nbsp; source: {{ target.source }}
+  </div>
+
+  <form id="bench-form">
+    <fieldset>
+      <legend>Profile</legend>
+      <div class="grid">
+        {% for key, p in profiles.items() %}
+        <label style="display:flex;gap:.4rem;align-items:center;cursor:pointer">
+          <input type="radio" name="profile" value="{{ key }}"
+                 {% if key == "smoke" %}checked{% endif %} />
+          {{ p.label }}
+        </label>
+        {% endfor %}
+        <label style="display:flex;gap:.4rem;align-items:center;cursor:pointer">
+          <input type="radio" name="profile" value="custom" /> Custom (free args)
+        </label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Custom args (only used when profile = Custom)</legend>
+      <textarea name="custom_args" placeholder="--test-time=10 --clients=20 --threads=2 --data-size=128 --ratio=1:1 --pipeline=1"></textarea>
+      <p class="muted">Allowed flags (subset of memtier): {{ allowed_args|join(", ") }}.
+        Hard cap on <code>--test-time</code>: {{ max_test_time }}s.</p>
+    </fieldset>
+
+    <button type="submit" id="run-btn">Run benchmark</button>
+    <span id="status" class="muted" style="margin-left:1rem"></span>
+  </form>
+
+  <div id="result" style="display:none">
+    <h2>Result <span id="result-status"></span></h2>
+    <div class="summary" id="summary"></div>
+    <h3>Command</h3>
+    <pre id="cmd"></pre>
+    <h3>JSON (parsed)</h3>
+    <pre id="json"></pre>
+    <h3>stdout</h3>
+    <pre id="stdout"></pre>
+    <h3>stderr</h3>
+    <pre id="stderr"></pre>
+  </div>
+
+<script>
+const form = document.getElementById("bench-form");
+const btn  = document.getElementById("run-btn");
+const statusEl = document.getElementById("status");
+const result   = document.getElementById("result");
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  btn.disabled = true;
+  statusEl.textContent = "Running... (this may take up to ~90s)";
+  result.style.display = "none";
+
+  const data = new FormData(form);
+  const body = {
+    profile: data.get("profile"),
+    custom_args: data.get("custom_args") || "",
+  };
+  try {
+    const res = await fetch("/bench/run", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body),
+    });
+    const json = await res.json();
+    renderResult(json);
+  } catch (err) {
+    statusEl.textContent = "Request failed: " + err;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+function renderResult(r) {
+  statusEl.textContent = "";
+  result.style.display = "";
+  const s = r.status || "error";
+  document.getElementById("result-status").innerHTML =
+      `<span class="status-${s}">[${s.toUpperCase()}]</span>` +
+      (r.exit_code !== undefined ? ` exit=${r.exit_code}` : "") +
+      (r.elapsed_s !== undefined ? ` &middot; ${r.elapsed_s}s` : "");
+  const summaryEl = document.getElementById("summary");
+  summaryEl.innerHTML = "";
+  if (r.summary) {
+    for (const [k, v] of Object.entries(r.summary)) {
+      const div = document.createElement("div");
+      div.innerHTML = `<b>${k}</b>${v ?? "—"}`;
+      summaryEl.appendChild(div);
+    }
+  } else if (r.error) {
+    summaryEl.innerHTML = `<div><b>error</b>${r.error}</div>`;
+  }
+  document.getElementById("cmd").textContent    = r.command || "(n/a)";
+  document.getElementById("json").textContent   = r.json ? JSON.stringify(r.json, null, 2) : "(no JSON output)";
+  document.getElementById("stdout").textContent = r.stdout || "(empty)";
+  document.getElementById("stderr").textContent = r.stderr || "(empty)";
+}
+</script>
+</body>
+</html>
