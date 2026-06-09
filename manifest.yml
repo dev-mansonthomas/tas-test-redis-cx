@@ -1,12 +1,15 @@
 ---
 applications:
   - name: redis-connectivity-check
-    memory: 128M
+    memory: 256M
     disk_quota: 512M
     instances: 1
     buildpacks:
+      # apt-buildpack runs first: reads Aptfile and installs OS libs (libevent*)
+      # required by the vendored bin/memtier_benchmark binary.
+      - https://github.com/cloudfoundry/apt-buildpack
       - python_buildpack
-    command: gunicorn -w 2 -b 0.0.0.0:$PORT --access-logfile - app:app
+    command: gunicorn -w 2 -b 0.0.0.0:$PORT --access-logfile - --timeout 90 app:app
     health-check-type: http
     health-check-http-endpoint: /health
     routes:

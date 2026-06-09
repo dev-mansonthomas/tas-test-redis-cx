@@ -37,3 +37,4 @@ Thumbs.db
 .cf/
 target/
 *.tar.gz
+dist/

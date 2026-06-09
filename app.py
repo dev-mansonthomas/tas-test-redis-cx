@@ -17,7 +17,9 @@ from typing import Any
 import html as _html
 import redis
 from dotenv import load_dotenv
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, jsonify, render_template, request
+
+import bench
 
 load_dotenv()
 
@@ -477,6 +479,7 @@ def index():
         "endpoints": [
             "/health", "/check", "/check/a", "/check/b", "/check/aa",
             "/scan/a", "/scan/b", "/scan/aa/<name>",
+            "/bench (UI)", "/bench/run (POST)",
         ],
         "active_active": {
             "discovery": f"VCAP_SERVICES instance names starting with '{AA_PREFIX}'",
@@ -539,6 +542,57 @@ def scan_b():
 @app.route("/scan/aa/<name>")
 def scan_aa(name: str):
     return _scan_aa(name)
+
+
+@app.route("/bench", methods=["GET"])
+def bench_page():
+    cfg = _resolve_cluster("A")
+    target = {
+        "host": cfg.get("host"),
+        "port": cfg.get("port"),
+        "tls": cfg.get("tls"),
+        "source": cfg.get("source"),
+    }
+    profiles = {key: {"label": val["label"], "args": val["args"]}
+                for key, val in bench.PROFILES.items()}
+    return render_template(
+        "bench.html",
+        profiles=profiles,
+        allowed_args=sorted(bench.ALLOWED_ARGS),
+        max_test_time=bench.MAX_TEST_TIME_S,
+        target=target,
+    )
+
+
+@app.route("/bench/run", methods=["POST"])
+def bench_run():
+    payload = request.get_json(silent=True) or request.form.to_dict()
+    profile = (payload.get("profile") or "smoke").strip()
+    custom_args = payload.get("custom_args") or ""
+    overrides = payload.get("overrides") or {}
+    if isinstance(overrides, str):
+        try:
+            overrides = json.loads(overrides)
+        except json.JSONDecodeError:
+            overrides = {}
+    cfg = _resolve_cluster("A")
+    if not cfg.get("host"):
+        return jsonify({"status": "error",
+                        "error": "Cluster A is not bound; cannot run benchmark"}), 400
+    try:
+        result = bench.run_benchmark(
+            target={"host": cfg["host"], "port": cfg["port"],
+                    "password": cfg.get("password"), "tls": cfg.get("tls")},
+            profile=profile,
+            overrides=overrides if isinstance(overrides, dict) else {},
+            custom_args=custom_args,
+        )
+    except bench.BenchError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400
+    result["target"] = {"host": cfg["host"], "port": cfg["port"],
+                        "tls": cfg.get("tls"), "source": cfg.get("source")}
+    result["profile"] = profile
+    return jsonify(result)
 
 
 if __name__ == "__main__":
